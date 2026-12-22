@@ -6,6 +6,7 @@
 - 每轮另外抽查 audit_per_round 个名称显示无货的网点：万一名称里的数字不准，抽查能发现并照常提醒。
   抽查命中的网点之后每轮都复查，直到余量接口也说无货。
 - 余量接口连续多轮拿不到数字（例如 product_id 写错）时按"查询连续失败"告警，避免抽查悄悄失效。
+- 配置了 banks 时只看列出的网点，其余网点既不提醒也不抽查；banks 里有条目一直找不到对应网点时告警（多半是名字写错）。
 - 个别支行失败不影响其他支行；各自累计连续失败次数，达到阈值单独告警。
 - 只有一轮内全部支行都失败才退避（间隔翻倍，上限 MAX_BACKOFF）。
 """
@@ -30,6 +31,7 @@ MAX_BACKOFF = 300
 TICK = 1.0
 LOOP = "监控循环"      # HealthTracker 里给"循环本身出错"用的伪支行名
 QUOTA = "余量接口"     # 同上：给"余量接口拿不到数字"用
+FILTER = "网点筛选"    # 同上：给"banks 里的条目找不到对应网点"用
 
 
 @dataclass
@@ -61,6 +63,7 @@ class Monitor:
         self._round = 0
         self._quota_calls = 0                    # 本轮向余量接口发了几次请求、其中几次没拿到数字
         self._quota_misses = 0
+        self._banks_seen: Set[str] = set()       # 本轮命中过的 banks 条目
 
     # ---- 一轮 ----
 
@@ -69,6 +72,7 @@ class Monitor:
         any_ok = False
         self._round += 1
         self._quota_calls = self._quota_misses = 0
+        self._banks_seen = set()
         zero: List[Tuple[str, Bank]] = []       # 名称显示无货的网点，供抽查
         gap_lo, gap_hi = self._config.org_gap_seconds
         for i, (name, code) in enumerate(self._config.orgs):
@@ -84,6 +88,14 @@ class Monitor:
                 out.failed.add(name)
                 self._emit(self._health.org_failed(name, reason))
 
+        if self._config.banks and not out.failed:       # 有支行失败时没法判断，下一轮再说
+            missing = [b for b in self._config.banks if b not in self._banks_seen]
+            if missing:
+                self._emit(self._health.org_failed(
+                    FILTER, f"banks 里的「{'」「'.join(missing)}」不在所配支行的网点里"
+                            "（名称要和 list 命令列出的一致，不含末尾的数字）"))
+            else:
+                self._emit(self._health.org_ok(FILTER))
         self._audit(out, zero, stop)
         if self._quota_calls:
             if self._quota_misses == self._quota_calls:
@@ -136,8 +148,11 @@ class Monitor:
         else:
             self._emit(self._health.parse_ok(name))
 
+        banks = result.banks
+        if self._config.banks:
+            banks = tuple(b for b in result.banks if self._wanted(b))
         available: List[Bank] = []
-        for bank in result.banks:
+        for bank in banks:
             if not bank.enabled:
                 continue
             if bank.count <= 0:
@@ -153,9 +168,15 @@ class Monitor:
             available.append(replace(bank, count=self._confirm(name, bank)))
         out.stock[name] = tuple(available)
         logger.debug("「%s」网点：%s", name, result.banks)
-        logger.info("「%s」%d 个网点，%s", name, len(result.banks),
+        scope = f"只看其中 {len(banks)} 个，" if self._config.banks else ""
+        logger.info("「%s」%d 个网点，%s%s", name, len(result.banks), scope,
                     f"{len(available)} 个有货" if available else "均无货")
         return None
+
+    def _wanted(self, bank: Bank) -> bool:
+        hits = self._config.match_bank(bank.code, bank.name)
+        self._banks_seen.update(hits)
+        return bool(hits)
 
     def _confirm(self, org: str, bank: Bank) -> int:
         """名称显示有货时，向余量接口确认，返回要提醒的数量（总是大于 0）。

@@ -114,6 +114,7 @@ def cmd_once(config: Config, redact, org: Optional[str]) -> int:
         targets = list(config.orgs)
     session = AbcSession(config, on_token=redact.set_secrets)
     code = EXIT_OK
+    seen = set()            # 命中过的 banks 条目
     for name, org_code in targets:
         try:
             result = parse_orgs(*session.query(org_code))
@@ -129,8 +130,16 @@ def cmd_once(config: Config, redact, org: Optional[str]) -> int:
             print(f"「{name}」没有下级网点（代码可能写错了，或「{config.label}」不在此地发行）")
             code = EXIT_FAIL
             continue
-        available = [b for b in result.banks if b.enabled and b.count > 0]
-        print(f"「{name}」共 {len(result.banks)} 个网点，" + (f"{len(available)} 个显示有货：" if available else "均无货"))
+        banks = result.banks
+        scope = ""
+        if config.banks:
+            matched = [(b, config.match_bank(b.code, b.name)) for b in result.banks]
+            seen.update(hit for _, hits in matched for hit in hits)
+            banks = tuple(b for b, hits in matched if hits)
+            scope = f"只看其中 {len(banks)} 个，"
+        available = [b for b in banks if b.enabled and b.count > 0]
+        print(f"「{name}」共 {len(result.banks)} 个网点，{scope}"
+              + (f"{len(available)} 个显示有货：" if available else "均无货"))
         for b in available:
             try:
                 quota = parse_quota(*session.org_products(b.code), config.product_id)
@@ -142,6 +151,11 @@ def cmd_once(config: Config, redact, org: Optional[str]) -> int:
             print(f"    注意：{result.parse_errors} 个下级机构的名称里没有余量数字。如果这不是区县支行代码，"
                   f"请用 `python main.py list {org_code}` 继续下钻：{list(result.error_snippets[:3])}")
             code = EXIT_FAIL
+    missing = [b for b in config.banks if b not in seen]
+    if missing and not org and code == EXIT_OK:
+        print(f"注意：banks 里的「{'」「'.join(missing)}」不在所配支行的网点里"
+              "（名称要和 list 命令列出的一致，不含末尾的数字）")
+        code = EXIT_FAIL
     return code
 
 

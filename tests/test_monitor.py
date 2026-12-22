@@ -368,3 +368,50 @@ def test_run_forever_survives_unexpected_exception():
     m.run_round = boom
     m.run_forever(stop)
     assert len(calls) == 2 and "程序异常" in alerts[0].message
+
+
+# ---- 只看指定网点（banks） ----
+
+GONGSHU = orgs(("L1", "城北支行 0"), ("L2", "半山支行 3"))
+
+
+def test_banks_filter_ignores_other_leaves():
+    m, s, alerts, alarm, _ = build(make_cfg(1, banks=("城北支行",)), script={"190101": [GONGSHU]})
+    out = m.run_round()
+    assert s.confirmed == [] and alerts == [] and alarm.starts == 0
+    assert out.stock == {"拱墅": ()}
+
+
+def test_banks_filter_alerts_for_wanted_leaf_by_name_or_code():
+    for wanted in ("城北支行", "L1"):
+        m, s, alerts, alarm, _ = build(make_cfg(1, banks=(wanted,)),
+                                       script={"190101": [orgs(("L1", "城北支行 2"), ("L2", "半山支行 3"))]},
+                                       quotas={"L1": [products(("201950", 2))]})
+        m.run_round()
+        assert s.confirmed == ["L1"]
+        assert [a.message for a in alerts] == ["拱墅 城北支行 余量:2"] and alarm.starts == 1
+
+
+def test_banks_filter_limits_audit():
+    m, s, _, _, _ = build(make_cfg(1, banks=("城北支行",), audit_per_round=5), script={"190101": [GONGSHU, GONGSHU]})
+    m.run_round()
+    m.run_round()
+    assert s.confirmed == ["L1", "L1"]
+
+
+def test_banks_filter_entry_not_found_alerts_at_threshold_then_recovers():
+    m, _, alerts, _, _ = build(make_cfg(2, banks=("城北支行", "城北分行"), failure_alert_threshold=2),
+                               script={"190101": [GONGSHU, GONGSHU, orgs(("L1", "城北支行 0"), ("L9", "城北分行 0"))]})
+    m.run_round()
+    assert alerts == []
+    m.run_round()
+    assert len(alerts) == 1 and "城北分行" in alerts[0].message and "城北支行" not in alerts[0].message
+    m.run_round()
+    assert len(alerts) == 2 and alerts[1].title == "农行纪念币监控已恢复"
+
+
+def test_banks_filter_not_found_is_not_judged_when_an_org_failed():
+    m, _, alerts, _, _ = build(make_cfg(2, banks=("城北支行",), failure_alert_threshold=1),
+                               script={"190101": [requests.Timeout("x")]})
+    m.run_round()
+    assert all("城北支行" not in a.message for a in alerts)

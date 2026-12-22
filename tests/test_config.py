@@ -96,3 +96,16 @@ def test_non_finite_numbers_rejected(tmp_path, field, value):
 
 def test_null_batch_order_falls_back_to_default(tmp_path):
     assert load_config(write(tmp_path, {"issue_id": "I209", "batch_order": None})).batch_order == "1"
+
+
+def test_banks_filter(tmp_path):
+    assert load_config(write(tmp_path, {"issue_id": "I209"})).banks == ()
+    c = load_config(write(tmp_path, {"issue_id": "I209", "banks": [" 城北支行 ", 190113]}))
+    assert c.banks == ("城北支行", "190113")
+
+
+@pytest.mark.parametrize("value", ["城北支行", [""], [["a"]], {"a": 1}])
+def test_invalid_banks(tmp_path, value):
+    with pytest.raises(ConfigError) as e:
+        load_config(write(tmp_path, {"issue_id": "I209", "banks": value}))
+    assert "banks" in str(e.value)

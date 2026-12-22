@@ -112,3 +112,14 @@ def test_list_empty_and_network_error(run):
     FakeSession.replies = {"999999": requests.ConnectionError("断网")}
     rc, _, err = run(["list"])
     assert rc == 1 and "请求失败" in err
+
+
+def test_once_respects_banks_filter(run):
+    FakeSession.replies = {"190101": orgs(("L1", "城北支行 0"), ("L2", "半山支行 5"))}
+    rc, out, _ = run(["once"], {"banks": ["城北支行"]})
+    assert rc == 0 and "「拱墅」共 2 个网点，只看其中 1 个，均无货" in out and "半山支行" not in out
+    FakeSession.replies = {"190101": orgs(("L1", "城北支行 4"), ("L2", "半山支行 5"))}
+    rc, out, _ = run(["once"], {"banks": ["L1"]})
+    assert rc == 0 and "城北支行（L1）  名称显示:4" in out and "半山支行" not in out
+    rc, out, _ = run(["once"], {"banks": ["城北分行"]})
+    assert rc == 1 and "城北分行" in out

@@ -28,6 +28,27 @@ class Config:
     org_gap_seconds: Tuple[float, float] = (0, 0)
     failure_alert_threshold: int = 3
     audit_per_round: int = 1
+    banks: Tuple[str, ...] = ()              # 只看这些网点（名称或代码）；空表示支行下的网点都看
+
+    def match_bank(self, code: str, name: str) -> Tuple[str, ...]:
+        """返回 banks 里命中这个网点的条目；没有配置 banks 时不应调用。"""
+        return tuple(b for b in self.banks if b in (code, name))
+
+
+def _parse_banks(value: Any) -> Tuple[str, ...]:
+    """banks 是网点名称或代码的列表，例如 ["城北支行"] 或 ["190113"]。"""
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise ValueError('banks 必须是网点名称或代码的列表，例如 ["城北支行"]')
+    banks = []
+    for item in value:
+        text = str(item).strip() if isinstance(item, (str, int)) and not isinstance(item, bool) else ""
+        if not text:
+            raise ValueError(f"banks 中的 {item!r} 不合法（应为网点名称或代码）")
+        if text not in banks:
+            banks.append(text)
+    return tuple(banks)
 
 
 def _parse_orgs(value: Any) -> Tuple[Tuple[str, str], ...]:
@@ -100,6 +121,7 @@ def load_config(path: Path) -> Config:
             org_gap_seconds=(gap[0], gap[1]),
             failure_alert_threshold=int(data.get("failure_alert_threshold", 3)),
             audit_per_round=int(data.get("audit_per_round", 1)),
+            banks=_parse_banks(data.get("banks")),
         )
         if not all(math.isfinite(x) for x in (config.interval_seconds, config.jitter_seconds, gap[1])):
             raise ValueError("时间间隔必须是有限的数字")
