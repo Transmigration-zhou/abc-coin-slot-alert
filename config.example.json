@@ -1,0 +1,13 @@
+{
+  "_说明": "复制为 config.json 后填写；orgs 里的代码用 python main.py list 逐级查询；字段说明见 README.md",
+  "issue_id": "I209",
+  "label": "2027年贺岁纪念钞",
+  "orgs": {
+    "杭州拱墅": "190101"
+  },
+  "interval_seconds": 10,
+  "jitter_seconds": 0,
+  "org_gap_seconds": [0, 0],
+  "failure_alert_threshold": 3,
+  "audit_per_round": 1
+}
